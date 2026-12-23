@@ -1,7 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+
+import { connection, NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/prisma";
-export const dynamic = "force-dynamic";
+
 export async function GET(request: NextRequest) {
+  await connection();
+
   try {
     const { searchParams } = new URL(request.url);
 
@@ -10,7 +13,9 @@ export async function GET(request: NextRequest) {
     const sort = searchParams.get("sort") || "newest";
     const featured = searchParams.get("featured");
     const limitParam = searchParams.get("limit");
-    const limit = limitParam ? Math.min(100, Math.max(1, Number(limitParam))) : undefined;
+    const limit = limitParam
+      ? Math.min(100, Math.max(1, Number(limitParam)))
+      : undefined;
 
     const products = await prisma.product.findMany({
       where: {

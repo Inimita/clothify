@@ -1,7 +1,10 @@
-import { NextResponse } from "next/server";
+
+import { connection, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/prisma";
-export const dynamic = "force-dynamic";
+
 export async function GET() {
+  await connection();
+
   try {
     const categories = await prisma.category.findMany({
       include: {
@@ -22,6 +25,7 @@ export async function GET() {
     });
   } catch (error) {
     console.error("GET Categories Error:", error);
+
     return NextResponse.json(
       { success: false, message: "Failed to load categories." },
       { status: 500 }
