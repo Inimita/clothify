@@ -1,0 +1,149 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole{
+  USER
+  ADMIN
+}
+
+enum OrderStatus{
+  PENDING
+  PAID
+  PROCESSING
+  SHIPPED
+  COMPLETED
+  CANCELLED
+}
+
+model User{
+  id             String          @id @default(cuid())
+  name           String
+  email          String          @unique
+  password       String
+  role           UserRole        @default(USER)
+  phone          String?
+  address        String?
+  city           String?
+  postalCode     String?
+  cartItems      CartItem[]
+  orders         Order[]
+  stockMovements StockMovement[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+model Category{
+  id          String    @id @default(cuid())
+  name        String    @unique
+  slug        String?   @unique
+  description String?
+  products    Product[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Product{
+  id             String          @id @default(cuid())
+  name           String
+  description    String?
+  price          Decimal         @db.Decimal(12, 2)
+  stock          Int             @default(0)
+  imageUrl       String?
+  isActive       Boolean         @default(true)
+  isFeatured     Boolean         @default(false)
+  externalId     String?         @unique
+  categoryId     String
+  category       Category        @relation(fields: [categoryId], references: [id])
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+  stockMovements StockMovement[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+model CartItem{
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  quantity  Int      @default(1)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, productId])
+}
+
+model Order {
+  id               String               @id @default(cuid())
+  userId           String?
+  recipientName    String
+  phone            String
+  address          String
+  city             String
+  postalCode       String
+  totalPrice       Decimal              @db.Decimal(12, 2)
+  status           OrderStatus          @default(PENDING)
+  paymentReference String?
+  paymentType      String?
+  snapToken        String?
+  paidAt           DateTime?
+  trackingNumber   String?
+  statusUpdatedAt  DateTime?
+
+  user             User?                @relation(fields: [userId], references: [id])
+  items            OrderItem[]
+  statusHistories  OrderStatusHistory[]
+
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+}
+
+model OrderItem{
+  id              String   @id @default(cuid())
+  orderId         String
+  productId       String
+  productName     String?
+  productImageUrl String?
+  quantity        Int
+  price           Decimal  @db.Decimal(12, 2)
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product         Product  @relation(fields: [productId], references: [id])
+}
+
+model OrderStatusHistory {
+  id          String       @id @default(cuid())
+  orderId     String
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus
+  note        String?
+  changedById String?
+  createdAt   DateTime     @default(now())
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model StockMovement {
+  id            String   @id @default(cuid())
+  productId     String
+  previousStock Int
+  newStock      Int
+  delta         Int
+  reason        String
+  adminId       String?
+  createdAt     DateTime @default(now())
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  admin         User?    @relation(fields: [adminId], references: [id], onDelete: SetNull)
+}
