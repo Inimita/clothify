@@ -1,3 +1,4 @@
+
 "use client";
 
 import {
@@ -5,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -54,9 +56,11 @@ const GUEST_CART_KEY = "clothify-cart";
 
 function readGuestCart(): StoreCartItem[] {
   if (typeof window === "undefined") return [];
+
   try {
     const raw = localStorage.getItem(GUEST_CART_KEY);
     if (!raw) return [];
+
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -71,6 +75,8 @@ function writeGuestCart(items: StoreCartItem[]) {
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const userRef = useRef<AuthUser | null>(null);
+
   const [isProfileComplete, setIsProfileComplete] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [cart, setCart] = useState<StoreCartItem[]>([]);
@@ -79,6 +85,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
+
     setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3000);
@@ -107,31 +114,43 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       categoryName: row.product.category?.name,
     }));
 
-  const refreshCart = useCallback(async (currentUser?: AuthUser | null) => {
-    setCartLoading(true);
-    try {
-      const activeUser = currentUser !== undefined ? currentUser : user;
-      if (!activeUser) {
-        setCart(readGuestCart());
-        return;
-      }
+  // Stable callback: does not change when user state changes.
+  const refreshCart = useCallback(
+    async (currentUser?: AuthUser | null) => {
+      setCartLoading(true);
 
-      const res = await fetch("/api/cart", { cache: "no-store" });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
-          setCart(mapServerCart(json.data));
+      try {
+        const activeUser =
+          currentUser !== undefined ? currentUser : userRef.current;
+
+        if (!activeUser) {
+          setCart(readGuestCart());
+          return;
         }
+
+        const res = await fetch("/api/cart", {
+          cache: "no-store",
+        });
+
+        if (res.ok) {
+          const json = await res.json();
+
+          if (json.success && Array.isArray(json.data)) {
+            setCart(mapServerCart(json.data));
+          }
+        }
+      } catch {
+        // Keep existing cart on transient failure.
+      } finally {
+        setCartLoading(false);
       }
-    } catch {
-      // keep existing cart on transient failure
-    } finally {
-      setCartLoading(false);
-    }
-  }, [user]);
+    },
+    []
+  );
 
   const syncGuestCartToServer = useCallback(async () => {
     const guestItems = readGuestCart();
+
     if (guestItems.length === 0) {
       await refreshCart();
       return;
@@ -140,101 +159,162 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       const res = await fetch("/api/cart", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
-          syncItems: guestItems.map((i) => ({
-            productId: i.productId,
-            quantity: i.quantity,
+          syncItems: guestItems.map((item) => ({
+            productId: item.productId,
+            quantity: item.quantity,
           })),
         }),
       });
+
       if (res.ok) {
         const json = await res.json();
+
         localStorage.removeItem(GUEST_CART_KEY);
+
         if (json.success && Array.isArray(json.data)) {
           setCart(mapServerCart(json.data));
         }
       }
     } catch {
-      // ignore
+      // Ignore temporary sync failures.
     }
   }, [refreshCart]);
 
-  const refreshAuth = useCallback(async (): Promise<AuthUser | null> => {
-    setAuthLoading(true);
-    try {
-      const res = await fetch("/api/auth/me", { cache: "no-store" });
-      const json = await res.json();
-      const loadedUser: AuthUser | null = json?.data?.user ?? null;
-      setUser(loadedUser);
-      setIsProfileComplete(Boolean(json?.data?.isProfileComplete));
+  const refreshAuth = useCallback(
+    async (): Promise<AuthUser | null> => {
+      setAuthLoading(true);
 
-      if (loadedUser) {
-        const guestItems = readGuestCart();
-        if (guestItems.length > 0) {
-          const syncRes = await fetch("/api/cart", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              syncItems: guestItems.map((i) => ({
-                productId: i.productId,
-                quantity: i.quantity,
-              })),
-            }),
-          });
-          if (syncRes.ok) {
-            localStorage.removeItem(GUEST_CART_KEY);
-            const syncJson = await syncRes.json();
-            if (syncJson.success && Array.isArray(syncJson.data)) {
-              setCart(mapServerCart(syncJson.data));
-              setCartLoading(false);
-              return loadedUser;
+      try {
+        const res = await fetch("/api/auth/me", {
+          cache: "no-store",
+        });
+
+        if (!res.ok) {
+          throw new Error("Failed to check authentication.");
+        }
+
+        const json = await res.json();
+
+        const loadedUser: AuthUser | null =
+          json?.data?.user ?? null;
+
+        // Update ref immediately so refreshCart sees the latest user.
+        userRef.current = loadedUser;
+
+        setUser(loadedUser);
+
+        setIsProfileComplete(
+          Boolean(json?.data?.isProfileComplete)
+        );
+
+        if (loadedUser) {
+          const guestItems = readGuestCart();
+
+          if (guestItems.length > 0) {
+            const syncRes = await fetch("/api/cart", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                syncItems: guestItems.map((item) => ({
+                  productId: item.productId,
+                  quantity: item.quantity,
+                })),
+              }),
+            });
+
+            if (syncRes.ok) {
+              const syncJson = await syncRes.json();
+
+              localStorage.removeItem(GUEST_CART_KEY);
+
+              if (
+                syncJson.success &&
+                Array.isArray(syncJson.data)
+              ) {
+                setCart(mapServerCart(syncJson.data));
+                setCartLoading(false);
+                return loadedUser;
+              }
             }
           }
+
+          await refreshCart(loadedUser);
+        } else {
+          setCart(readGuestCart());
+          setCartLoading(false);
         }
-        await refreshCart(loadedUser);
-      } else {
+
+        return loadedUser;
+      } catch {
+        userRef.current = null;
+
+        setUser(null);
+        setIsProfileComplete(false);
         setCart(readGuestCart());
         setCartLoading(false);
-      }
-      return loadedUser;
-    } catch {
-      setUser(null);
-      setIsProfileComplete(false);
-      setCart(readGuestCart());
-      setCartLoading(false);
-      return null;
-    } finally {
-      setAuthLoading(false);
-    }
-  }, [refreshCart]);
 
+        return null;
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [refreshCart]
+  );
+
+  // Runs on initial provider mount.
+  // refreshAuth is now stable and won't trigger an infinite effect loop.
   useEffect(() => {
     const timer = setTimeout(() => {
       void refreshAuth();
     }, 0);
+
     return () => clearTimeout(timer);
   }, [refreshAuth]);
 
   const addToCart = useCallback(
     async (item: StoreCartItem) => {
-      if (!user) {
+      if (!userRef.current) {
         const current = readGuestCart();
-        const existing = current.find((c) => c.productId === item.productId);
+
+        const existing = current.find(
+          (cartItem) => cartItem.productId === item.productId
+        );
+
         let updated: StoreCartItem[];
+
         const maxStock = item.stock ?? 99;
+
         if (existing) {
-          updated = current.map((c) =>
-            c.productId === item.productId
-              ? { ...c, quantity: Math.min(maxStock, c.quantity + item.quantity) }
-              : c
+          updated = current.map((cartItem) =>
+            cartItem.productId === item.productId
+              ? {
+                  ...cartItem,
+                  quantity: Math.min(
+                    maxStock,
+                    cartItem.quantity + item.quantity
+                  ),
+                }
+              : cartItem
           );
         } else {
           updated = [
             ...current,
-            { ...item, quantity: Math.min(maxStock, Math.max(1, item.quantity)) },
+            {
+              ...item,
+              quantity: Math.min(
+                maxStock,
+                Math.max(1, item.quantity)
+              ),
+            },
           ];
         }
+
         writeGuestCart(updated);
         setCart(updated);
         showToast(`${item.name} added to bag`);
@@ -243,14 +323,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       const res = await fetch("/api/cart", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
           productId: item.productId,
           quantity: item.quantity,
           mode: "add",
         }),
       });
+
       const json = await res.json();
+
       if (res.ok && json.success) {
         setCart(mapServerCart(json.data));
         showToast(`${item.name} added to bag`);
@@ -258,19 +342,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         showToast(json.message || "Could not add item to bag");
       }
     },
-    [user, showToast]
+    [showToast]
   );
 
   const updateCartQuantity = useCallback(
     async (productId: string, quantity: number) => {
-      if (!user) {
+      if (!userRef.current) {
         const current = readGuestCart();
+
         const updated =
           quantity <= 0
-            ? current.filter((c) => c.productId !== productId)
-            : current.map((c) =>
-                c.productId === productId ? { ...c, quantity } : c
+            ? current.filter(
+                (item) => item.productId !== productId
+              )
+            : current.map((item) =>
+                item.productId === productId
+                  ? { ...item, quantity }
+                  : item
               );
+
         writeGuestCart(updated);
         setCart(updated);
         return;
@@ -278,21 +368,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       const res = await fetch("/api/cart", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ productId, quantity }),
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          productId,
+          quantity,
+        }),
       });
+
       const json = await res.json();
+
       if (res.ok && json.success) {
         setCart(mapServerCart(json.data));
       }
     },
-    [user]
+    []
   );
 
   const removeFromCart = useCallback(
     async (productId: string) => {
-      if (!user) {
-        const updated = readGuestCart().filter((c) => c.productId !== productId);
+      if (!userRef.current) {
+        const updated = readGuestCart().filter(
+          (item) => item.productId !== productId
+        );
+
         writeGuestCart(updated);
         setCart(updated);
         return;
@@ -302,23 +402,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         `/api/cart?productId=${encodeURIComponent(productId)}`,
         { method: "DELETE" }
       );
+
       const json = await res.json();
+
       if (res.ok && json.success) {
         setCart(mapServerCart(json.data));
       }
     },
-    [user]
+    []
   );
 
   const logout = useCallback(async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await fetch("/api/auth/logout", {
+      method: "POST",
+    });
+
+    userRef.current = null;
+
     setUser(null);
     setIsProfileComplete(false);
     setCart(readGuestCart());
+
     showToast("Signed out");
   }, [showToast]);
 
-  const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const cartCount = cart.reduce(
+    (sum, item) => sum + item.quantity,
+    0
+  );
 
   return (
     <StoreContext.Provider
@@ -332,7 +443,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         toastMessage,
         showToast,
         refreshAuth,
-        refreshCart: () => refreshCart(),
+        refreshCart,
         addToCart,
         updateCartQuantity,
         removeFromCart,
@@ -341,6 +452,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+
       {toastMessage && (
         <div
           role="status"
@@ -356,8 +468,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
 export function useStore() {
   const ctx = useContext(StoreContext);
+
   if (!ctx) {
     throw new Error("useStore must be used within a StoreProvider");
   }
+
   return ctx;
 }
