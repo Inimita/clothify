@@ -1,5 +1,8 @@
-
-import { connection, NextRequest, NextResponse } from "next/server";
+import {
+  connection,
+  NextRequest,
+  NextResponse,
+} from "next/server";
 import { prisma } from "@/src/lib/prisma";
 
 export async function GET(request: NextRequest) {
