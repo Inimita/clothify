@@ -1,12 +1,8 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
 
 generator client {
-  provider = "prisma-client"
-  output   = "../app/generated/prisma"
+  provider   = "prisma-client"
+  output     = "../app/generated/prisma"
+  engineType = "client"
 }
 
 datasource db {
@@ -14,12 +10,12 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum UserRole{
+enum UserRole {
   USER
   ADMIN
 }
 
-enum OrderStatus{
+enum OrderStatus {
   PENDING
   PAID
   PROCESSING
@@ -28,7 +24,7 @@ enum OrderStatus{
   CANCELLED
 }
 
-model User{
+model User {
   id             String          @id @default(cuid())
   name           String
   email          String          @unique
@@ -45,7 +41,7 @@ model User{
   updatedAt      DateTime        @updatedAt
 }
 
-model Category{
+model Category {
   id          String    @id @default(cuid())
   name        String    @unique
   slug        String?   @unique
@@ -55,7 +51,7 @@ model Category{
   updatedAt   DateTime  @updatedAt
 }
 
-model Product{
+model Product {
   id             String          @id @default(cuid())
   name           String
   description    String?
@@ -74,7 +70,7 @@ model Product{
   updatedAt      DateTime        @updatedAt
 }
 
-model CartItem{
+model CartItem {
   id        String   @id @default(cuid())
   userId    String
   productId String
@@ -104,24 +100,24 @@ model Order {
   trackingNumber   String?
   statusUpdatedAt  DateTime?
 
-  user             User?                @relation(fields: [userId], references: [id])
-  items            OrderItem[]
-  statusHistories  OrderStatusHistory[]
+  user            User?               @relation(fields: [userId], references: [id])
+  items           OrderItem[]
+  statusHistories OrderStatusHistory[]
 
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
-model OrderItem{
-  id              String   @id @default(cuid())
+model OrderItem {
+  id              String  @id @default(cuid())
   orderId         String
   productId       String
   productName     String?
   productImageUrl String?
   quantity        Int
-  price           Decimal  @db.Decimal(12, 2)
-  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product         Product  @relation(fields: [productId], references: [id])
+  price           Decimal @db.Decimal(12, 2)
+  order            Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product          Product @relation(fields: [productId], references: [id])
 }
 
 model OrderStatusHistory {
